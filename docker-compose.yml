@@ -1,0 +1,16 @@
+services:
+  advent-board:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_PATH: /data/advent.db
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
+      # Optional: lock dashboard mutations behind a shared secret cookie/header
+      # DASHBOARD_SECRET: change-me
+    volumes:
+      - advent-data:/data
+    restart: unless-stopped
+
+volumes:
+  advent-data:
