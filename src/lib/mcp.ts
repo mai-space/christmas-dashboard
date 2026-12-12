@@ -1,16 +1,22 @@
 import { z } from "zod";
 import {
+  buildDailyDigest,
   createPerson,
   deletePackage,
   deletePerson,
   getPackage,
   getPersonWithStats,
+  listEvents,
   listPackages,
+  listPackagesForViewer,
   listPeopleWithStats,
+  packagesToCsv,
+  undoLastEvent,
   updatePackage,
   updatePerson,
   upsertFromEmail,
 } from "./db";
+import { ingestMail } from "./mail";
 import { PACKAGE_STATUSES } from "./types";
 
 const statusSchema = z.enum(PACKAGE_STATUSES);
@@ -19,12 +25,12 @@ export const MCP_TOOLS = [
   {
     name: "list_recipients",
     description:
-      "List present recipients. Initial setup uses recipients only — gift_count is 0 until orders exist. Call this (and create_recipient) before creating any packages.",
+      "List recipients with gift progress (arrived_count of gift_count), wishlist, and budget. Initial setup: recipients only, gift_count may be 0.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
     name: "get_recipient",
-    description: "Get one recipient by id, including gift_count (may be 0).",
+    description: "Get one recipient including wishlist, budget, and progress.",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string" } },
@@ -34,14 +40,15 @@ export const MCP_TOOLS = [
   },
   {
     name: "create_recipient",
-    description:
-      "Create a present recipient during initial setup. No orders/packages are required. Assign gifts later with update_package person_ids or upsert_package_from_email.",
+    description: "Create a recipient with optional wishlist and budget. No orders required.",
     inputSchema: {
       type: "object",
       properties: {
         name: { type: "string" },
         email: { type: "string" },
-        color: { type: "string", description: "Optional hex color for the UI chip" },
+        color: { type: "string" },
+        wishlist: { type: "string" },
+        budget: { type: "number" },
       },
       required: ["name"],
       additionalProperties: false,
@@ -49,7 +56,7 @@ export const MCP_TOOLS = [
   },
   {
     name: "update_recipient",
-    description: "Update a recipient's name, email, or color. Does not require any assigned gifts.",
+    description: "Update recipient name, email, wishlist, or budget.",
     inputSchema: {
       type: "object",
       properties: {
@@ -57,6 +64,8 @@ export const MCP_TOOLS = [
         name: { type: "string" },
         email: { type: "string" },
         color: { type: "string" },
+        wishlist: { type: "string" },
+        budget: { type: "number" },
       },
       required: ["id"],
       additionalProperties: false,
@@ -64,8 +73,7 @@ export const MCP_TOOLS = [
   },
   {
     name: "delete_recipient",
-    description:
-      "Delete a recipient. Their gift assignments are removed; gifts themselves remain on the board.",
+    description: "Delete a recipient. Gift assignments are cleared; gifts remain.",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string" } },
@@ -76,15 +84,19 @@ export const MCP_TOOLS = [
   {
     name: "list_packages",
     description:
-      "List all gifts/packages on Santa Board with status and assigned recipients (may be empty).",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      "List gifts with carrier, tracking_url, days_to_christmas_eve, at_risk, secrecy, and assignments. Optional viewer_person_id applies gift secrecy / hidden-gift redaction.",
+    inputSchema: {
+      type: "object",
+      properties: { viewer_person_id: { type: "string" } },
+      additionalProperties: false,
+    },
   },
   {
     name: "get_package",
     description: "Get one package/gift by id.",
     inputSchema: {
       type: "object",
-      properties: { id: { type: "string" } },
+      properties: { id: { type: "string" }, viewer_person_id: { type: "string" } },
       required: ["id"],
       additionalProperties: false,
     },
@@ -92,30 +104,26 @@ export const MCP_TOOLS = [
   {
     name: "upsert_package_from_email",
     description:
-      "Extracted package info from an email: creates or updates by tracking number. Statuses: order_placed, package_sent, package_pickup, package_delivered. person_ids / person_names assign existing or new recipients afterward.",
+      "Create/update a gift from extracted mail fields. Detects carriers (DHL, DPD, Hermes, UPS, Amazon). Statuses: order_placed, package_sent, package_pickup, package_delivered.",
     inputSchema: {
       type: "object",
       properties: {
-        title: { type: "string", description: "Short package / order title" },
-        status: {
-          type: "string",
-          enum: [...PACKAGE_STATUSES],
-        },
+        title: { type: "string" },
+        status: { type: "string", enum: [...PACKAGE_STATUSES] },
         tracking_number: { type: "string" },
         carrier: { type: "string" },
         retailer: { type: "string" },
         notes: { type: "string" },
         estimated_delivery: { type: "string" },
+        pickup_deadline: { type: "string" },
+        secret: { type: "boolean" },
         source_email_subject: { type: "string" },
-        person_names: {
-          type: "array",
-          items: { type: "string" },
-          description: "Recipient names mentioned in the mail; created if missing",
-        },
-        person_ids: {
-          type: "array",
-          items: { type: "string" },
-          description: "Existing recipient ids to assign (recipients can be created first with create_recipient)",
+        person_names: { type: "array", items: { type: "string" } },
+        person_ids: { type: "array", items: { type: "string" } },
+        hidden_from_recipients: {
+          type: "object",
+          additionalProperties: { type: "boolean" },
+          description: "Map of person_id → hide gift contents from that recipient until delivered",
         },
       },
       required: ["title", "status"],
@@ -124,8 +132,7 @@ export const MCP_TOOLS = [
   },
   {
     name: "update_package",
-    description:
-      "Update package status, details, or assignment via person_ids (one or more recipients; omit or pass [] to leave unassigned).",
+    description: "Update status, secrecy, pickup_deadline, assignment, or per-person hidden flags.",
     inputSchema: {
       type: "object",
       properties: {
@@ -137,7 +144,13 @@ export const MCP_TOOLS = [
         retailer: { type: "string" },
         notes: { type: "string" },
         estimated_delivery: { type: "string" },
+        pickup_deadline: { type: "string" },
+        secret: { type: "boolean" },
         person_ids: { type: "array", items: { type: "string" } },
+        hidden_from_recipients: {
+          type: "object",
+          additionalProperties: { type: "boolean" },
+        },
       },
       required: ["id"],
       additionalProperties: false,
@@ -145,7 +158,7 @@ export const MCP_TOOLS = [
   },
   {
     name: "delete_package",
-    description: "Delete a package by id. Recipients are not deleted.",
+    description: "Delete a gift. Recipients stay.",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string" } },
@@ -153,7 +166,55 @@ export const MCP_TOOLS = [
       additionalProperties: false,
     },
   },
-  // Aliases kept for agents that still say "people"
+  {
+    name: "ingest_mail",
+    description:
+      "Ingest a shipping email (webhook-style). Dedupes repeated status mails via fingerprint. Extracts carrier, tracking, status, ETA/pickup deadline.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        subject: { type: "string" },
+        body: { type: "string" },
+        from: { type: "string" },
+        message_id: { type: "string" },
+        title: { type: "string" },
+        status: { type: "string", enum: [...PACKAGE_STATUSES] },
+        tracking_number: { type: "string" },
+        carrier: { type: "string" },
+        person_names: { type: "array", items: { type: "string" } },
+        person_ids: { type: "array", items: { type: "string" } },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_activity",
+    description: "Activity log of who/which agent changed what. Optional package_id filter.",
+    inputSchema: {
+      type: "object",
+      properties: { package_id: { type: "string" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "undo_last_change",
+    description: "Undo the last reversible package change (optionally scoped to package_id).",
+    inputSchema: {
+      type: "object",
+      properties: { package_id: { type: "string" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "export_packages_csv",
+    description: "Export all gifts as CSV text.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "daily_digest",
+    description: "Build the Santa daily digest text (progress, at-risk, pickups).",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
   {
     name: "list_people",
     description: "Alias of list_recipients.",
@@ -167,7 +228,8 @@ export const MCP_TOOLS = [
       properties: {
         name: { type: "string" },
         email: { type: "string" },
-        color: { type: "string" },
+        wishlist: { type: "string" },
+        budget: { type: "number" },
       },
       required: ["name"],
       additionalProperties: false,
@@ -176,16 +238,11 @@ export const MCP_TOOLS = [
 ] as const;
 
 function textResult(data: unknown) {
-  return {
-    content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
-  };
+  return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
 }
 
 function errorResult(message: string) {
-  return {
-    isError: true,
-    content: [{ type: "text", text: message }],
-  };
+  return { isError: true, content: [{ type: "text", text: message }] };
 }
 
 export async function callMcpTool(
@@ -211,10 +268,11 @@ export async function callMcpTool(
             name: z.string().min(1),
             email: z.string().optional(),
             color: z.string().optional(),
+            wishlist: z.string().optional(),
+            budget: z.number().optional(),
           })
           .parse(args);
-        const created = createPerson(parsed);
-        return textResult(getPersonWithStats(created.id));
+        return textResult(getPersonWithStats(createPerson(parsed).id));
       }
       case "update_recipient": {
         const parsed = z
@@ -223,26 +281,31 @@ export async function callMcpTool(
             name: z.string().optional(),
             email: z.string().optional().nullable(),
             color: z.string().optional(),
+            wishlist: z.string().optional().nullable(),
+            budget: z.number().optional().nullable(),
           })
           .parse(args);
         const { id, ...rest } = parsed;
-        const updated = updatePerson(id, rest);
-        if (!updated) return errorResult(`Recipient not found: ${id}`);
+        if (!updatePerson(id, rest)) return errorResult(`Recipient not found: ${id}`);
         return textResult(getPersonWithStats(id));
       }
       case "delete_recipient": {
         const id = z.string().parse(args.id);
-        const ok = deletePerson(id);
-        if (!ok) return errorResult(`Recipient not found: ${id}`);
+        if (!deletePerson(id)) return errorResult(`Recipient not found: ${id}`);
         return textResult({ deleted: true, id });
       }
-      case "list_packages":
-        return textResult(listPackages());
+      case "list_packages": {
+        const viewer = typeof args.viewer_person_id === "string" ? args.viewer_person_id : null;
+        return textResult(viewer ? listPackagesForViewer(viewer) : listPackages());
+      }
       case "get_package": {
         const id = z.string().parse(args.id);
         const pkg = getPackage(id);
         if (!pkg) return errorResult(`Package not found: ${id}`);
-        return textResult(pkg);
+        const viewer = typeof args.viewer_person_id === "string" ? args.viewer_person_id : null;
+        if (!viewer) return textResult(pkg);
+        const { redactForViewer } = await import("./db");
+        return textResult(redactForViewer(pkg, viewer));
       }
       case "upsert_package_from_email": {
         const parsed = z
@@ -254,9 +317,12 @@ export async function callMcpTool(
             retailer: z.string().optional().nullable(),
             notes: z.string().optional().nullable(),
             estimated_delivery: z.string().optional().nullable(),
+            pickup_deadline: z.string().optional().nullable(),
+            secret: z.boolean().optional(),
             source_email_subject: z.string().optional().nullable(),
             person_names: z.array(z.string()).optional(),
             person_ids: z.array(z.string()).optional(),
+            hidden_from_recipients: z.record(z.boolean()).optional(),
           })
           .parse(args);
         return textResult(upsertFromEmail({ ...parsed, actor }));
@@ -272,7 +338,10 @@ export async function callMcpTool(
             retailer: z.string().optional().nullable(),
             notes: z.string().optional().nullable(),
             estimated_delivery: z.string().optional().nullable(),
+            pickup_deadline: z.string().optional().nullable(),
+            secret: z.boolean().optional(),
             person_ids: z.array(z.string()).optional(),
+            hidden_from_recipients: z.record(z.boolean()).optional(),
           })
           .parse(args);
         const { id, ...rest } = parsed;
@@ -282,40 +351,45 @@ export async function callMcpTool(
       }
       case "delete_package": {
         const id = z.string().parse(args.id);
-        const ok = deletePackage(id);
-        if (!ok) return errorResult(`Package not found: ${id}`);
+        if (!deletePackage(id)) return errorResult(`Package not found: ${id}`);
         return textResult({ deleted: true, id });
       }
+      case "ingest_mail": {
+        const result = ingestMail({ ...(args as object), actor });
+        return textResult(result);
+      }
+      case "list_activity":
+        return textResult(listEvents(typeof args.package_id === "string" ? args.package_id : undefined));
+      case "undo_last_change": {
+        const restored = undoLastEvent(
+          typeof args.package_id === "string" ? args.package_id : undefined,
+        );
+        if (!restored) return errorResult("Nothing to undo");
+        return textResult(restored);
+      }
+      case "export_packages_csv":
+        return textResult({ csv: packagesToCsv(listPackages()) });
+      case "daily_digest":
+        return textResult({ digest: buildDailyDigest() });
       default:
         return errorResult(`Unknown tool: ${name}`);
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Tool call failed";
-    return errorResult(message);
+    return errorResult(error instanceof Error ? error.message : "Tool call failed");
   }
 }
 
-export async function handleMcpJsonRpc(
-  body: unknown,
-  actor: string,
-): Promise<unknown> {
+export async function handleMcpJsonRpc(body: unknown, actor: string): Promise<unknown> {
   const req = body as {
     jsonrpc?: string;
     id?: string | number | null;
     method?: string;
     params?: Record<string, unknown>;
   };
-
   const id = req.id ?? null;
-
   if (req.jsonrpc !== "2.0" || !req.method) {
-    return {
-      jsonrpc: "2.0",
-      id,
-      error: { code: -32600, message: "Invalid Request" },
-    };
+    return { jsonrpc: "2.0", id, error: { code: -32600, message: "Invalid Request" } };
   }
-
   if (req.method === "initialize") {
     return {
       jsonrpc: "2.0",
@@ -323,38 +397,17 @@ export async function handleMcpJsonRpc(
       result: {
         protocolVersion: "2024-11-05",
         capabilities: { tools: {} },
-        serverInfo: { name: "santa-board", version: "1.0.0" },
+        serverInfo: { name: "santa-board", version: "1.1.0" },
       },
     };
   }
-
-  if (req.method === "notifications/initialized" || req.method === "initialized") {
-    return null;
-  }
-
-  if (req.method === "tools/list") {
-    return {
-      jsonrpc: "2.0",
-      id,
-      result: { tools: MCP_TOOLS },
-    };
-  }
-
+  if (req.method === "notifications/initialized" || req.method === "initialized") return null;
+  if (req.method === "tools/list") return { jsonrpc: "2.0", id, result: { tools: MCP_TOOLS } };
   if (req.method === "tools/call") {
     const params = req.params ?? {};
-    const name = String(params.name ?? "");
-    const args = (params.arguments as Record<string, unknown>) ?? {};
-    const result = await callMcpTool(name, args, actor);
+    const result = await callMcpTool(String(params.name ?? ""), (params.arguments as Record<string, unknown>) ?? {}, actor);
     return { jsonrpc: "2.0", id, result };
   }
-
-  if (req.method === "ping") {
-    return { jsonrpc: "2.0", id, result: {} };
-  }
-
-  return {
-    jsonrpc: "2.0",
-    id,
-    error: { code: -32601, message: `Method not found: ${req.method}` },
-  };
+  if (req.method === "ping") return { jsonrpc: "2.0", id, result: {} };
+  return { jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${req.method}` } };
 }

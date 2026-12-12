@@ -547,6 +547,16 @@ textarea {
   border-radius: 50%;
 }
 
+.chip-warn {
+  background: rgba(211, 47, 47, 0.2) !important;
+  color: #ffe0e0 !important;
+  border: 1px solid rgba(255, 180, 180, 0.35);
+}
+
+body.snow-off::before {
+  display: none !important;
+}
+
 .card-actions {
   display: flex;
   gap: 0.4rem;

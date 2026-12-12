@@ -28,7 +28,14 @@ export function PackageModal({
   const [retailer, setRetailer] = useState(initial?.retailer ?? "");
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [estimated, setEstimated] = useState(initial?.estimated_delivery ?? "");
+  const [pickup, setPickup] = useState(initial?.pickup_deadline ?? "");
+  const [secret, setSecret] = useState(initial?.secret ?? true);
   const [personIds, setPersonIds] = useState<string[]>(initial?.people.map((p) => p.id) ?? []);
+  const [hidden, setHidden] = useState<Record<string, boolean>>(() => {
+    const map: Record<string, boolean> = {};
+    for (const a of initial?.assignments ?? []) map[a.person_id] = a.hidden_from_recipient;
+    return map;
+  });
   const [newPerson, setNewPerson] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -62,7 +69,10 @@ export function PackageModal({
           retailer: retailer || null,
           notes: notes || null,
           estimated_delivery: estimated || null,
+          pickup_deadline: pickup || null,
+          secret,
           person_ids: personIds,
+          hidden_from_recipients: hidden,
         },
         initial?.id,
       );
@@ -96,7 +106,11 @@ export function PackageModal({
           </label>
           <label>
             {messages.carrier}
-            <input value={carrier} onChange={(e) => setCarrier(e.target.value)} />
+            <input
+              value={carrier}
+              onChange={(e) => setCarrier(e.target.value)}
+              placeholder="DHL / DPD / Hermes / UPS / Amazon"
+            />
           </label>
           <label>
             {messages.retailer}
@@ -107,6 +121,14 @@ export function PackageModal({
             <input value={estimated} onChange={(e) => setEstimated(e.target.value)} placeholder="YYYY-MM-DD" />
           </label>
           <label>
+            {messages.pickupDeadline}
+            <input value={pickup} onChange={(e) => setPickup(e.target.value)} placeholder="YYYY-MM-DD" />
+          </label>
+          <label style={{ flexDirection: "row", alignItems: "center", gap: "0.5rem" }}>
+            <input type="checkbox" checked={secret} onChange={(e) => setSecret(e.target.checked)} />
+            {messages.secretGift}
+          </label>
+          <label>
             {messages.notes}
             <textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
           </label>
@@ -114,13 +136,27 @@ export function PackageModal({
             <div style={{ marginBottom: "0.45rem", fontSize: "0.85rem" }}>{messages.assign}</div>
             <div className="checkbox-grid">
               {people.map((person) => (
-                <label key={person.id}>
-                  <input
-                    type="checkbox"
-                    checked={personIds.includes(person.id)}
-                    onChange={() => togglePerson(person.id)}
-                  />
-                  {person.name}
+                <label key={person.id} style={{ flexDirection: "column", alignItems: "flex-start" }}>
+                  <span style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                    <input
+                      type="checkbox"
+                      checked={personIds.includes(person.id)}
+                      onChange={() => togglePerson(person.id)}
+                    />
+                    {person.name}
+                  </span>
+                  {personIds.includes(person.id) ? (
+                    <span style={{ display: "flex", alignItems: "center", gap: "0.35rem", fontSize: "0.75rem" }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(hidden[person.id])}
+                        onChange={(e) =>
+                          setHidden((h) => ({ ...h, [person.id]: e.target.checked }))
+                        }
+                      />
+                      {messages.hideFromRecipient}
+                    </span>
+                  ) : null}
                 </label>
               ))}
             </div>

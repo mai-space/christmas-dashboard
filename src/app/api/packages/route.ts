@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireDashboardOrAgent } from "@/lib/auth";
-import { createPackage, listPackages, upsertFromEmail } from "@/lib/db";
+import { createPackage, listPackages, listPackagesForViewer, upsertFromEmail } from "@/lib/db";
 import { PACKAGE_STATUSES } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -9,7 +9,9 @@ export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest) {
   const auth = requireDashboardOrAgent(request);
   if (auth instanceof Response) return auth;
-  return NextResponse.json({ packages: listPackages() });
+  const viewer = request.nextUrl.searchParams.get("viewer");
+  const packages = viewer ? listPackagesForViewer(viewer) : listPackages();
+  return NextResponse.json({ packages });
 }
 
 export async function POST(request: NextRequest) {

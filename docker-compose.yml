@@ -6,8 +6,21 @@ services:
     environment:
       DATABASE_PATH: /data/advent.db
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
-      # Optional: lock dashboard mutations behind a shared secret cookie/header
-      # DASHBOARD_SECRET: change-me
+      DASHBOARD_SECRET: ${DASHBOARD_SECRET:-}
+      CRON_SECRET: ${CRON_SECRET:-}
+      NTFY_URL: ${NTFY_URL:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      NOTIFY_WEBHOOK_URL: ${NOTIFY_WEBHOOK_URL:-}
+      NOTIFY_EMAIL: ${NOTIFY_EMAIL:-}
+      SMTP_URL: ${SMTP_URL:-}
+      IMAP_HOST: ${IMAP_HOST:-}
+      IMAP_PORT: ${IMAP_PORT:-993}
+      IMAP_SECURE: ${IMAP_SECURE:-true}
+      IMAP_USER: ${IMAP_USER:-}
+      IMAP_PASS: ${IMAP_PASS:-}
+      IMAP_MAILBOX: ${IMAP_MAILBOX:-INBOX}
+      IMAP_LOOKBACK_DAYS: ${IMAP_LOOKBACK_DAYS:-7}
     volumes:
       - advent-data:/data
     restart: unless-stopped

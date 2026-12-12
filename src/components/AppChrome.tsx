@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { Locale } from "@/lib/types";
 import type { Messages } from "@/lib/i18n";
@@ -17,6 +18,26 @@ export function AppChrome({
   const pathname = usePathname();
   const router = useRouter();
   const base = `/${locale}`;
+  const [snow, setSnow] = useState(true);
+
+  useEffect(() => {
+    const stored = window.localStorage.getItem("santa-snow");
+    const enabled = stored !== "0";
+    setSnow(enabled);
+    document.body.classList.toggle("snow-off", !enabled);
+  }, []);
+
+  function toggleSnow() {
+    const next = !snow;
+    setSnow(next);
+    window.localStorage.setItem("santa-snow", next ? "1" : "0");
+    document.body.classList.toggle("snow-off", !next);
+    void fetch("/api/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ snow: next }),
+    });
+  }
 
   function switchLocale(next: Locale) {
     const rest = pathname.replace(/^\/(en|de)/, "") || "";
@@ -57,6 +78,9 @@ export function AppChrome({
               </Link>
             );
           })}
+          <button type="button" className="btn" onClick={toggleSnow}>
+            {snow ? messages.snowOn : messages.snowOff}
+          </button>
           <div className="lang-switch" aria-label={messages.language}>
             <button
               type="button"

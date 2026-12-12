@@ -21,7 +21,15 @@ export async function PATCH(request: NextRequest, context: Ctx) {
   if (auth instanceof Response) return auth;
   const { id } = await context.params;
   const body = await request.json();
-  const person = updatePerson(id, body);
+  const person = updatePerson(id, {
+    ...body,
+    budget:
+      body.budget === undefined
+        ? undefined
+        : body.budget === null || body.budget === ""
+          ? null
+          : Number(body.budget),
+  });
   if (!person) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const withStats = getPersonWithStats(id)!;
   return NextResponse.json({ person: withStats, recipient: withStats });

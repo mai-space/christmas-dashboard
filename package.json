@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start --hostname 0.0.0.0 --port 3000",
     "db:seed": "tsx scripts/seed.ts",
+    "test": "tsx scripts/test-features.ts",
     "lint": "next lint"
   },
   "dependencies": {
@@ -15,6 +16,7 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "better-sqlite3": "^11.8.1",
+    "imapflow": "^1.0.181",
     "nanoid": "^5.1.5",
     "next": "^15.2.4",
     "react": "^19.0.0",

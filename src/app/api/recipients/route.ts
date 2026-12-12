@@ -19,7 +19,13 @@ export async function POST(request: NextRequest) {
   if (!body.name?.trim()) {
     return NextResponse.json({ error: "name required" }, { status: 400 });
   }
-  const person = createPerson({ name: body.name, email: body.email, color: body.color });
+  const person = createPerson({
+    name: body.name,
+    email: body.email,
+    color: body.color,
+    wishlist: body.wishlist,
+    budget: body.budget == null || body.budget === "" ? null : Number(body.budget),
+  });
   const withStats = getPersonWithStats(person.id)!;
   return NextResponse.json({ recipient: withStats, person: withStats }, { status: 201 });
 }
